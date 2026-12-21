@@ -5,6 +5,8 @@ import { SEVERITY_ORDER, worst, type Change, type Severity } from '../src/analyz
 import { changeText, type Lang } from '../src/messages';
 import type { FetchFn } from './fetcher';
 
+export const AVATAR_URL = 'https://scarline.pages.dev/icon-512.png';
+
 const COLOR: Record<Severity, number> = { critical: 0xff2d55, high: 0xff6b3d, medium: 0xf5c542, low: 0x8a94a6, info: 0x5ad1a5 };
 const LABEL: Record<Lang, Record<Severity, string>> = {
   es: { critical: 'CRÍTICO', high: 'ALTO', medium: 'MEDIO', low: 'BAJO', info: 'INFO' },
@@ -25,6 +27,7 @@ export function buildAlert(host: string, changes: Change[], lang: Lang, appUrl: 
   const footer = lang === 'es' ? 'Scarline · abre tu enlace de gestión para ver el detalle' : 'Scarline · open your manage link for details';
   return {
     username: 'Scarline',
+    avatar_url: AVATAR_URL,
     allowed_mentions: { parse: [] as string[] },
     embeds: [
       {
@@ -43,6 +46,7 @@ export function buildAlert(host: string, changes: Change[], lang: Lang, appUrl: 
 export function buildTest(host: string, lang: Lang) {
   return {
     username: 'Scarline',
+    avatar_url: AVATAR_URL,
     allowed_mentions: { parse: [] as string[] },
     embeds: [
       {
