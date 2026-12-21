@@ -1,0 +1,28 @@
+name: Scheduled checks
+# Cloudflare Pages Functions have no cron, so GitHub Actions knocks on the
+# check endpoint every 6 hours. Each call checks a couple of due sites.
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: scheduled-checks
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Call the check endpoint until nothing is due
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then echo "CRON_SECRET not set"; exit 1; fi
+          for i in $(seq 1 150); do
+            out=$(curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://scarline.pages.dev/api/cron) || { echo "call failed"; exit 1; }
+            echo "$out"
+            remaining=$(echo "$out" | python3 -c 'import sys,json;print(json.load(sys.stdin)["remaining"])')
+            [ "$remaining" = "0" ] && break
+          done
