@@ -132,3 +132,26 @@ describe('messages', () => {
     for (const k of Object.keys(CHANGES)) for (const l of ['es', 'en'] as const) expect(changeText(k, { header: 'content-security-policy', count: '2', host: 'a.io', src: 'https://a.io/x.js', before: '1', after: '2', example: 'http://a' }, l).length).toBeGreaterThan(10);
   });
 });
+
+describe('review fixes', () => {
+  const fp = (src: string) => ({ src, host: 'shop.es', thirdParty: false, integrity: null, hash: 'x' });
+  it('reports a genuinely new first-party script', () => {
+    const c = diffSnapshots(snap({ scripts: [fp('https://shop.es/a.js')] }), snap({ scripts: [fp('https://shop.es/a.js'), fp('https://shop.es/wp-content/x.js')] }));
+    expect(c[0]).toMatchObject({ kind: 'first_party_added', severity: 'medium' });
+  });
+  it('reports more inline scripts', () => {
+    expect(diffSnapshots(snap({ inlineScripts: 1 }), snap({ inlineScripts: 3 })).map((c) => c.kind)).toContain('inline_added');
+  });
+  it('flags CSP loosened with a new host or unsafe-eval', () => {
+    const a = { ...goodHeaders, 'content-security-policy': "script-src 'self'; frame-ancestors 'none'" };
+    const b = { ...goodHeaders, 'content-security-policy': "script-src 'self' 'unsafe-eval' https://cdn.x.io; frame-ancestors 'none'" };
+    expect(diffSnapshots(snap({ headers: a }), snap({ headers: b }))[0]).toMatchObject({ kind: 'csp_loosened', severity: 'high' });
+  });
+  it('never grades plain http above D', () => {
+    expect(snap({ https: false }).grade).toBe('D');
+  });
+  it('does not double-report SRI removal', () => {
+    const t = (integrity: string | null, hash: string) => ({ src: 'https://cdn.x.io/a.js', host: 'cdn.x.io', thirdParty: true, integrity, hash });
+    expect(diffSnapshots(snap({ scripts: [t('sha384-a', 'h1')] }), snap({ scripts: [t(null, 'h2')] })).filter((c) => c.kind !== 'score_changed').map((c) => c.kind)).toEqual(['sri_removed']);
+  });
+});
