@@ -2,7 +2,7 @@
 // Passive only: plain GET requests, an honest User-Agent, size and time caps,
 // and every redirect hop is checked against the same URL rules.
 
-import { LIMITS, buildSnapshot, normaliseTarget, parsePage, pickHeaders, siteOf, type Snapshot } from '../src/analyze';
+import { LIMITS, buildSnapshot, normaliseTarget, parsePage, pickHeaders, type Snapshot } from '../src/analyze';
 
 export const USER_AGENT = 'Scarline/1.0 (+https://scarline.pages.dev/bot; passive security-header check)';
 
@@ -163,7 +163,7 @@ export async function findVerification(fetchFn: FetchFn, target: URL, token: str
   if (!opts.fileOnly) try {
     const page = await fetchPage(fetchFn, target);
     // The token must come from the site itself, not from wherever an open redirect points.
-    const sameSite = siteOf(new URL(page.finalUrl).hostname) === siteOf(target.hostname);
+    const sameSite = sameOwnerHost(new URL(page.finalUrl).hostname, target.hostname);
     if (sameSite && parsePage(page.html, page.finalUrl).verification.includes(token)) return 'meta';
   } catch {
     // fall through to the file method
@@ -171,7 +171,7 @@ export async function findVerification(fetchFn: FetchFn, target: URL, token: str
   try {
     const fileUrl = new URL('/.well-known/scarline.txt', target.origin);
     const { res, url } = await follow(fetchFn, fileUrl, 'text/plain');
-    if (res.status === 200 && siteOf(url.hostname) === siteOf(target.hostname)) {
+    if (res.status === 200 && sameOwnerHost(url.hostname, target.hostname)) {
       const text = new TextDecoder().decode(await readCapped(res, 4096));
       if (text.split(/\s+/).includes(token)) return 'file';
     } else {
@@ -181,4 +181,10 @@ export async function findVerification(fetchFn: FetchFn, target: URL, token: str
     // not found
   }
   return null;
+}
+
+/** Ownership proof must come from the same host (www. and apex count as one), not any subdomain. */
+export function sameOwnerHost(a: string, b: string): boolean {
+  const strip = (h: string) => h.toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
+  return strip(a) === strip(b);
 }

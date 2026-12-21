@@ -1,11 +1,11 @@
 // Request handlers for the Scarline API.
 
-import { diffSnapshots, normaliseTarget, siteOf, type Change, type Snapshot } from '../src/analyze';
+import { diffSnapshots, normaliseTarget, type Change, type Snapshot } from '../src/analyze';
 import type { Lang } from '../src/messages';
 import { buildAlert, buildTest, sendWebhook, shouldAlert } from './alerts';
 import * as db from './db';
 import { DEFAULT_LIMITS, type Env, type Limits } from './env';
-import { FetchError, findVerification, scan, type FetchFn } from './fetcher';
+import { FetchError, findVerification, sameOwnerHost, scan, type FetchFn } from './fetcher';
 import { DISCORD_WEBHOOK, hmacHex, openWebhook, randomToken, sealWebhook, sha256Hex, timingSafeEqual } from './secrets';
 
 export interface Ctx {
@@ -52,7 +52,7 @@ export function ipBucket(ip: string): string {
 
 async function readJson(request: Request, max = 4096): Promise<Record<string, unknown> | null> {
   const type = request.headers.get('content-type') ?? '';
-  if (!type.includes('application/json')) return null;
+  if (!/^application\/json\s*(;|$)/i.test(type)) return null;
   const text = await request.text();
   if (text.length > max) return null;
   try {
@@ -146,6 +146,8 @@ class Api {
     const target = normaliseTarget(typeof body?.url === 'string' ? body.url : '');
     if (!target) return fail(400, 'bad_url');
     if (!(await this.limit('site', this.limits.sitesPerIpDay, 86400))) return fail(429, 'rate_limited', { 'Retry-After': '86400' });
+    if ((await db.countActive(this.env.DB, this.now)) >= this.limits.maxSites) return fail(503, 'full');
+    if (!(await db.hit(this.env.DB, 'scan:global', this.limits.scansPerDay, 86400, this.now))) return fail(429, 'busy');
     let snapshot: Snapshot;
     try {
       snapshot = (await scan(this.fetchFn, target)).snapshot;
@@ -281,7 +283,15 @@ class Api {
     try {
       if (!target) throw new FetchError('bad_url');
       ({ snapshot, verification } = await scan(this.fetchFn, target));
-    } catch {
+    } catch (e) {
+      if (e instanceof FetchError && e.code === 'bad_url') {
+        // The stored URL (or its redirect) is no longer allowed: stop, do not retry.
+        await db.unverify(this.env.DB, site.id, this.now, this.now + this.limits.unverifiedTtlSeconds);
+        const change: Change = { kind: 'unreachable', severity: 'medium', params: { count: '1' } };
+        await db.addChange(this.env.DB, site.id, change, this.now);
+        return { ok: false, changes: [change], alerted: false };
+      }
+      if (!(e instanceof FetchError)) console.error('check failed', site.id, e);
       const fails = await db.recordFailure(this.env.DB, site.id, this.now);
       let alerted = false;
       if (fails === 3) {
@@ -294,7 +304,7 @@ class Api {
     }
     // The owner can withdraw consent at any time by removing the tag or file.
     const stillOwned =
-      (verification.includes(site.verify_token) && siteOf(new URL(snapshot.finalUrl).hostname) === siteOf(site.host)) ||
+      (verification.includes(site.verify_token) && sameOwnerHost(new URL(snapshot.finalUrl).hostname, site.host)) ||
       (await findVerification(this.fetchFn, target!, site.verify_token, { fileOnly: true })) !== null;
     if (!stillOwned) {
       const change: Change = { kind: 'verification_lost', severity: 'info' };
