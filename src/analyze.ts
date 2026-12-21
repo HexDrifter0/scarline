@@ -265,6 +265,17 @@ export function cspAllowsInlineScript(csp: string | null): boolean {
   return !lower.some((s) => s.startsWith("'nonce-") || s.startsWith("'sha256-") || s.startsWith("'sha384-") || s.startsWith("'sha512-") || s === "'strict-dynamic'");
 }
 
+/** True when `b` lets more script run than `a` (unsafe-eval, wildcard, new hosts, lost frame-ancestors). */
+export function cspWeakerScripts(a: string | null, b: string | null): boolean {
+  const pa = parseCsp(a), pb = parseCsp(b);
+  const src = (d: Map<string, string[]>) => new Set((d.get('script-src') ?? d.get('default-src') ?? ['*']).map((s) => s.toLowerCase()));
+  const sa = src(pa), sb = src(pb);
+  for (const tok of sb) if (!sa.has(tok) && !tok.startsWith("'nonce-") && !tok.startsWith("'sha")) return true;
+  if (pa.has('frame-ancestors') && !pb.has('frame-ancestors')) return true;
+  if (pa.has('object-src') && !pb.has('object-src') && !pb.has('default-src')) return true;
+  return false;
+}
+
 function hstsMaxAge(v: string | null): number {
   const m = v?.match(/max-age\s*=\s*"?(\d+)/i);
   return m ? Number(m[1]) : 0;
@@ -307,7 +318,8 @@ export function scoreOf(findings: Finding[]): { score: number; grade: string } {
     else penalty += WEIGHT[x.severity];
   }
   const score = Math.max(0, 100 - penalty);
-  const grade = score >= 90 ? 'A' : score >= 75 ? 'B' : score >= 60 ? 'C' : score >= 40 ? 'D' : 'F';
+  const critical = findings.some((x) => x.severity === 'critical');
+  const grade = critical ? (score >= 40 ? 'D' : 'F') : score >= 90 ? 'A' : score >= 75 ? 'B' : score >= 60 ? 'C' : score >= 40 ? 'D' : 'F';
   return { score, grade };
 }
 
@@ -347,6 +359,8 @@ export function diffSnapshots(prev: Snapshot, next: Snapshot): Change[] {
     else if (a === null && b !== null) out.push({ kind: 'header_added', severity: 'info', params: { header: h, after: short(b) } });
     else if (h === 'content-security-policy' && !cspAllowsInlineScript(a) && cspAllowsInlineScript(b)) {
       out.push({ kind: 'csp_weakened', severity: 'high', params: { header: h, before: short(a), after: short(b) } });
+    } else if (h === 'content-security-policy' && cspWeakerScripts(a, b)) {
+      out.push({ kind: 'csp_loosened', severity: 'high', params: { header: h, before: short(a), after: short(b) } });
     } else if (h === 'strict-transport-security' && hstsMaxAge(b) < hstsMaxAge(a)) {
       out.push({ kind: 'header_weakened', severity: 'medium', params: { header: h, before: short(a), after: short(b) } });
     } else {
@@ -358,13 +372,14 @@ export function diffSnapshots(prev: Snapshot, next: Snapshot): Change[] {
   const after = new Map(next.scripts.map((s) => [s.src, s]));
   const knownHosts = new Set(prev.scripts.map((s) => s.host));
   let firstPartyChanged = 0;
+  const firstPartyAdded: ScriptInfo[] = [];
 
   for (const s of next.scripts) {
     const old = before.get(s.src);
     if (!old) {
       // A versioned first-party bundle renamed by a deploy is noise, not news.
       if (!s.thirdParty) {
-        firstPartyChanged++;
+        firstPartyAdded.push(s);
         continue;
       }
       out.push({
@@ -375,7 +390,7 @@ export function diffSnapshots(prev: Snapshot, next: Snapshot): Change[] {
       continue;
     }
     if (old.integrity && !s.integrity) out.push({ kind: 'sri_removed', severity: 'high', params: { src: short(s.src, 200), host: s.host } });
-    if (old.hash && s.hash && old.hash !== s.hash) {
+    else if (old.hash && s.hash && old.hash !== s.hash) {
       if (!s.thirdParty) firstPartyChanged++;
       else if (s.integrity) out.push({ kind: 'script_changed_sri', severity: 'info', params: { src: short(s.src, 200), host: s.host } });
       else out.push({ kind: 'script_changed', severity: 'medium', params: { src: short(s.src, 200), host: s.host } });
@@ -383,6 +398,15 @@ export function diffSnapshots(prev: Snapshot, next: Snapshot): Change[] {
   }
   for (const s of prev.scripts) {
     if (!after.has(s.src) && s.thirdParty) out.push({ kind: 'script_removed', severity: 'info', params: { src: short(s.src, 200), host: s.host } });
+  }
+  // A renamed bundle replaces a removed one; anything beyond that is a genuinely new script.
+  const firstPartyRemoved = prev.scripts.filter((s) => !s.thirdParty && !after.has(s.src)).length;
+  firstPartyChanged += Math.min(firstPartyAdded.length, firstPartyRemoved);
+  for (const s of firstPartyAdded.slice(firstPartyRemoved)) {
+    out.push({ kind: 'first_party_added', severity: 'medium', params: { src: short(s.src, 200), host: s.host } });
+  }
+  if (next.inlineScripts > prev.inlineScripts) {
+    out.push({ kind: 'inline_added', severity: 'medium', params: { before: String(prev.inlineScripts), after: String(next.inlineScripts) } });
   }
   if (firstPartyChanged) out.push({ kind: 'first_party_changed', severity: 'low', params: { count: String(firstPartyChanged) } });
 
