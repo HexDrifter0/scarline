@@ -95,6 +95,11 @@ export async function insertSite(
   return (res.meta?.changes ?? 0) === 1;
 }
 
+export async function countActive(db: D1Database, now: number): Promise<number> {
+  const r = await db.prepare(`SELECT COUNT(*) AS n FROM sites WHERE expires IS NULL OR expires > ?1`).bind(now).first<{ n: number }>();
+  return r?.n ?? 0;
+}
+
 export async function getSite(db: D1Database, id: string, now: number): Promise<SiteRow | null> {
   return db.prepare(`SELECT * FROM sites WHERE id = ?1 AND (expires IS NULL OR expires > ?2)`).bind(id, now).first<SiteRow>();
 }

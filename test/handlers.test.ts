@@ -107,6 +107,13 @@ describe('sites', () => {
     const v = await req('POST', `/api/sites/${s.id}/verify`, {}, s.manageToken);
     expect(await v.json()).toEqual({ verified: true, by: 'file' });
   });
+  it('does not accept the token from another subdomain', async () => {
+    const r = await req('POST', '/api/sites', { url: 'shop.es' });
+    const s = (await r.json()) as { id: string; manageToken: string; verifyToken: string };
+    pages.set('https://shop.es/.well-known/scarline.txt', { status: 302, headers: { location: 'https://evil.shop.es/t.txt' } });
+    pages.set('https://evil.shop.es/t.txt', { body: s.verifyToken });
+    expect((await req('POST', `/api/sites/${s.id}/verify`, {}, s.manageToken)).status).toBe(422);
+  });
   it('expires unverified sites', async () => {
     const r = await req('POST', '/api/sites', { url: 'shop.es' });
     const s = (await r.json()) as { id: string; manageToken: string };

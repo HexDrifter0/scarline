@@ -146,6 +146,18 @@ export const CHANGES: Record<string, { es: Text; en: Text }> = {
     es: (p) => `Al script de ${p?.host ?? 'otra web'} le han quitado el SRI.`,
     en: (p) => `The SRI was removed from the script from ${p?.host ?? 'another site'}.`,
   },
+  first_party_added: {
+    es: (p) => `Hay un script nuevo servido desde tu propia web: ${p?.src ?? ''}. Si no has añadido nada, revisa quién ha tocado la web.`,
+    en: (p) => `A new script is served from your own site: ${p?.src ?? ''}. If you added nothing, check who changed the site.`,
+  },
+  inline_added: {
+    es: (p) => `La página tiene más código JavaScript incrustado que antes (${p?.before ?? '?'} → ${p?.after ?? '?'} bloques). Así entran muchos ataques de tarjetas.`,
+    en: (p) => `The page has more inline JavaScript than before (${p?.before ?? '?'} → ${p?.after ?? '?'} blocks). Many card-skimming attacks get in this way.`,
+  },
+  csp_loosened: {
+    es: () => 'La CSP ahora deja ejecutar más scripts que antes (otro dominio, comodín, unsafe-eval o se quitó frame-ancestors).',
+    en: () => 'The CSP now lets more scripts run than before (new host, wildcard, unsafe-eval or frame-ancestors removed).',
+  },
   first_party_changed: {
     es: (p) => `${n(p)} script(s) propios han cambiado. Es normal después de actualizar la web.`,
     en: (p) => `${n(p)} of your own scripts changed. Normal after a site update.`,
